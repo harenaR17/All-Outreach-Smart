@@ -197,6 +197,22 @@ export async function importLeads(input: ImportLeadsInput): Promise<ImportSummar
   }
 }
 
+export interface LeadWithCampaigns extends Lead {
+  campaign_ids: string[]
+}
+
+type RawLeadWithCampaigns = Lead & {
+  campaign_leads?: { campaign_id: string }[] | null
+}
+
+function mapLeadWithCampaigns(row: RawLeadWithCampaigns): LeadWithCampaigns {
+  const { campaign_leads, ...lead } = row
+  return {
+    ...lead,
+    campaign_ids: (campaign_leads ?? []).map((cl) => cl.campaign_id),
+  }
+}
+
 export interface GetLeadsParams {
   status?: string
   search?: string
@@ -206,7 +222,7 @@ export interface GetLeadsParams {
 
 export async function getLeads(params: GetLeadsParams = {}): Promise<{
   success: boolean
-  data?: Lead[]
+  data?: LeadWithCampaigns[]
   totalCount?: number
   error?: string
 }> {
@@ -218,7 +234,10 @@ export async function getLeads(params: GetLeadsParams = {}): Promise<{
     const limit = hasLimit ? Math.max(1, params.limit!) : undefined
     const offset = limit ? (page - 1) * limit : 0
 
-    let query = supabase.from('leads').select('*', { count: 'exact' }).eq('user_id', user.id)
+    let query = supabase
+      .from('leads')
+      .select('*, campaign_leads(campaign_id)', { count: 'exact' })
+      .eq('user_id', user.id)
 
     if (params.status && params.status !== 'all') {
       query = query.eq('status', params.status as Lead['status'])
@@ -237,9 +256,10 @@ export async function getLeads(params: GetLeadsParams = {}): Promise<{
       if (error) {
         return { success: false, error: error.message }
       }
+      const mapped = ((data as unknown as RawLeadWithCampaigns[]) || []).map(mapLeadWithCampaigns)
       return {
         success: true,
-        data: (data as Lead[]) || [],
+        data: mapped,
         totalCount: count || 0,
       }
     } else {
@@ -247,7 +267,7 @@ export async function getLeads(params: GetLeadsParams = {}): Promise<{
       // auto-chunk across PostgREST's max_rows boundary so the caller receives the complete dataset.
       const CHUNK_SIZE = 1000
       let currentOffset = 0
-      let allLeads: Lead[] = []
+      let allLeads: LeadWithCampaigns[] = []
       let totalCount = 0
 
       while (true) {
@@ -258,7 +278,7 @@ export async function getLeads(params: GetLeadsParams = {}): Promise<{
         if (count !== null && totalCount === 0) {
           totalCount = count
         }
-        const chunk = (data as Lead[]) || []
+        const chunk = ((data as unknown as RawLeadWithCampaigns[]) || []).map(mapLeadWithCampaigns)
         allLeads = allLeads.concat(chunk)
         if (chunk.length < CHUNK_SIZE || (totalCount > 0 && allLeads.length >= totalCount)) {
           break
@@ -567,6 +587,16 @@ export async function updateLead(
   }
 }
 
+const IN_QUERY_CHUNK_SIZE = 50
+
+function chunkIds(ids: string[], size = IN_QUERY_CHUNK_SIZE): string[][] {
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size))
+  }
+  return chunks
+}
+
 /**
  * Assigns one or multiple leads to a target campaign.
  */
@@ -593,16 +623,21 @@ export async function assignLeadsToCampaign(
       return { success: false, error: 'Campaign not found or access denied.' }
     }
 
-    // 2. Fetch eligible active leads belonging to user
-    const { data: activeLeads, error: fetchErr } = await supabase
-      .from('leads')
-      .select('id, status')
-      .eq('user_id', user.id)
-      .in('id', leadIds)
-      .eq('status', 'active')
+    // 2. Fetch eligible active leads belonging to user (chunked to avoid PostgREST URI length limits)
+    const activeLeads: { id: string; status: string }[] = []
+    for (const batch of chunkIds(leadIds)) {
+      const { data: batchLeads, error: fetchErr } = await supabase
+        .from('leads')
+        .select('id, status')
+        .eq('user_id', user.id)
+        .in('id', batch)
+        .eq('status', 'active')
 
-    if (fetchErr) return { success: false, error: fetchErr.message }
-    if (!activeLeads || activeLeads.length === 0) {
+      if (fetchErr) return { success: false, error: fetchErr.message }
+      if (batchLeads) activeLeads.push(...batchLeads)
+    }
+
+    if (activeLeads.length === 0) {
       return { success: false, error: 'None of the selected leads are active (DNC or Bounced contacts cannot be added to campaigns).' }
     }
 
@@ -651,26 +686,29 @@ export async function bulkUpdateLeadStatus(
     const supabase = supabaseAdmin()
     const now = new Date().toISOString()
 
-    const { error: updateErr } = await supabase
-      .from('leads')
-      .update({
-        status,
-        status_reason: reason || (status === 'do_not_contact' ? 'Bulk marked Do Not Contact' : null),
-        status_changed_at: now,
-      })
-      .in('id', leadIds)
-      .eq('user_id', user.id)
-
-    if (updateErr) return { success: false, error: updateErr.message }
-
-    if (status === 'do_not_contact' || status === 'bounced') {
-      await supabase
-        .from('campaign_leads')
+    // Chunked to avoid PostgREST HTTP 414 URI Too Long on large selections
+    for (const batch of chunkIds(leadIds)) {
+      const { error: updateErr } = await supabase
+        .from('leads')
         .update({
-          status: status === 'bounced' ? 'bounced' : 'paused',
-          next_send_at: null,
+          status,
+          status_reason: reason || (status === 'do_not_contact' ? 'Bulk marked Do Not Contact' : null),
+          status_changed_at: now,
         })
-        .in('lead_id', leadIds)
+        .in('id', batch)
+        .eq('user_id', user.id)
+
+      if (updateErr) return { success: false, error: updateErr.message }
+
+      if (status === 'do_not_contact' || status === 'bounced') {
+        await supabase
+          .from('campaign_leads')
+          .update({
+            status: status === 'bounced' ? 'bounced' : 'paused',
+            next_send_at: null,
+          })
+          .in('lead_id', batch)
+      }
     }
 
     revalidatePath('/leads')
@@ -693,13 +731,17 @@ export async function bulkDeleteLeads(leadIds: string[]): Promise<{ success: boo
 
     const user = await getAuthenticatedUser()
     const supabase = supabaseAdmin()
-    const { error } = await supabase
-      .from('leads')
-      .delete()
-      .in('id', leadIds)
-      .eq('user_id', user.id)
 
-    if (error) return { success: false, error: error.message }
+    // Chunked to avoid PostgREST HTTP 414 URI Too Long on large selections
+    for (const batch of chunkIds(leadIds)) {
+      const { error } = await supabase
+        .from('leads')
+        .delete()
+        .in('id', batch)
+        .eq('user_id', user.id)
+
+      if (error) return { success: false, error: error.message }
+    }
 
     revalidatePath('/leads')
     revalidatePath('/campaigns')

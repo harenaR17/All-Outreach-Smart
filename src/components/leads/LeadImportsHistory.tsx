@@ -3,7 +3,7 @@
 import { formatDate } from '@/lib/utils'
 import { FileSpreadsheet, Layers, ShieldCheck, CheckCircle2, Megaphone } from 'lucide-react'
 
-interface LeadImportRow {
+export interface LeadImportRow {
   id: string
   filename: string | null
   total_rows: number

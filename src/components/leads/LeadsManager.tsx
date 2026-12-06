@@ -1,9 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import type { Lead, Campaign } from '@/lib/types/database'
+import type { Campaign } from '@/lib/types/database'
+import type { LeadWithCampaigns } from '@/app/actions/leads'
 import { LeadsTable } from './LeadsTable'
-import { LeadImportsHistory } from './LeadImportsHistory'
+import { LeadImportsHistory, type LeadImportRow } from './LeadImportsHistory'
 import { ImportLeadsModal } from './ImportLeadsModal'
 import { AddLeadModal } from './AddLeadModal'
 import {
@@ -13,14 +14,12 @@ import {
   ShieldCheck,
   History,
   FileSpreadsheet,
-  Plus,
   UserPlus,
-  Sparkles
 } from 'lucide-react'
 
 interface LeadsManagerProps {
-  initialLeads: Lead[]
-  imports: any[]
+  initialLeads: LeadWithCampaigns[]
+  imports: LeadImportRow[]
   campaigns: Campaign[]
 }
 

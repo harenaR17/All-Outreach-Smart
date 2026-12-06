@@ -1,25 +1,28 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useMemo, useTransition } from 'react'
 import type { Lead, Campaign } from '@/lib/types/database'
 import { Pagination } from '@/components/shared/Pagination'
 import {
   Search,
   ShieldBan,
-  ShieldCheck,
   Trash2,
   AlertCircle,
-  CheckCircle2,
-  Filter,
   UserCheck,
   UserX,
-  Loader2,
   Edit3,
   FolderPlus,
   CheckSquare,
-  Square
+  Square,
+  Megaphone,
 } from 'lucide-react'
-import { updateLeadStatus, deleteLead, bulkUpdateLeadStatus, bulkDeleteLeads } from '@/app/actions/leads'
+import {
+  updateLeadStatus,
+  deleteLead,
+  bulkUpdateLeadStatus,
+  bulkDeleteLeads,
+  type LeadWithCampaigns,
+} from '@/app/actions/leads'
 import { formatDate } from '@/lib/utils'
 import { EditLeadModal } from './EditLeadModal'
 import { AssignCampaignModal } from './AssignCampaignModal'
@@ -27,14 +30,14 @@ import { AssignCampaignModal } from './AssignCampaignModal'
 const PAGE_SIZE = 10
 
 interface LeadsTableProps {
-  initialLeads: Lead[]
+  initialLeads: LeadWithCampaigns[]
   campaigns: Campaign[]
 }
 
 export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
-  const [leads, setLeads] = useState<Lead[]>(initialLeads)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'do_not_contact' | 'bounced'>('all')
+  const [campaignFilter, setCampaignFilter] = useState<string>('all')
   const [editingLead, setEditingLead] = useState<Lead | null>(null)
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false)
   const [assignTargetLeadIds, setAssignTargetLeadIds] = useState<string[]>([])
@@ -42,34 +45,72 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [isPending, startTransition] = useTransition()
   const [page, setPage] = useState(1)
-  const [paginationFilterKey, setPaginationFilterKey] = useState(`${statusFilter}__${search}`)
+  const [paginationFilterKey, setPaginationFilterKey] = useState(`${statusFilter}__${campaignFilter}__${search}`)
 
-  // Filter leads based on search & tab
-  const filteredLeads = initialLeads.filter((lead) => {
-    if (statusFilter !== 'all' && lead.status !== statusFilter) {
-      return false
+  const campaignNameMap = useMemo(
+    () => new Map(campaigns.map((c) => [c.id, c.name])),
+    [campaigns]
+  )
+
+  const { campaignOptions, unassignedCount } = useMemo(() => {
+    const countMap = new Map<string, number>()
+    let unassigned = 0
+    for (const lead of initialLeads) {
+      if (!lead.campaign_ids || lead.campaign_ids.length === 0) {
+        unassigned++
+      } else {
+        for (const cid of lead.campaign_ids) {
+          countMap.set(cid, (countMap.get(cid) || 0) + 1)
+        }
+      }
     }
+    const options = campaigns
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        count: countMap.get(c.id) || 0,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    return { campaignOptions: options, unassignedCount: unassigned }
+  }, [initialLeads, campaigns])
 
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      const matchesEmail = lead.email.toLowerCase().includes(q)
-      const matchesVars = JSON.stringify(lead.variables).toLowerCase().includes(q)
-      return matchesEmail || matchesVars
+  const campaignScopedLeads = useMemo(() => {
+    if (campaignFilter === 'all') return initialLeads
+    if (campaignFilter === 'unassigned') {
+      return initialLeads.filter((lead) => lead.campaign_ids.length === 0)
     }
+    return initialLeads.filter((lead) => lead.campaign_ids.includes(campaignFilter))
+  }, [initialLeads, campaignFilter])
 
-    return true
-  })
+  // Filter leads based on status tab & search within the selected campaign scope
+  const filteredLeads = useMemo(() => {
+    return campaignScopedLeads.filter((lead) => {
+      if (statusFilter !== 'all' && lead.status !== statusFilter) {
+        return false
+      }
 
-  // Reset to page 1 when the search/tab changes, and clamp back in range if the
-  // list shrinks under the current page (e.g. delete on the last page). Adjusted
-  // during render rather than in an effect — see
+      if (search.trim()) {
+        const q = search.toLowerCase()
+        const matchesEmail = lead.email.toLowerCase().includes(q)
+        const matchesVars = JSON.stringify(lead.variables).toLowerCase().includes(q)
+        return matchesEmail || matchesVars
+      }
+
+      return true
+    })
+  }, [campaignScopedLeads, statusFilter, search])
+
+  // Reset to page 1 and clear selection when filters change, and clamp back in
+  // range if the list shrinks under the current page (e.g. delete on the last
+  // page). Adjusted during render rather than in an effect — see
   // https://react.dev/learn/you-might-not-need-an-effect#adjusting-state-when-a-prop-changes
   let effectivePage = page
-  const filterKey = `${statusFilter}__${search}`
+  const filterKey = `${statusFilter}__${campaignFilter}__${search}`
   if (filterKey !== paginationFilterKey) {
     setPaginationFilterKey(filterKey)
     setPage(1)
     effectivePage = 1
+    setSelectedIds(new Set())
   }
   const maxPage = Math.max(1, Math.ceil(filteredLeads.length / PAGE_SIZE))
   if (effectivePage > maxPage) {
@@ -81,7 +122,7 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
 
   // Selection handlers
   const handleToggleSelectAll = () => {
-    if (selectedIds.size === filteredLeads.length) {
+    if (selectedIds.size === filteredLeads.length && filteredLeads.length > 0) {
       setSelectedIds(new Set())
     } else {
       setSelectedIds(new Set(filteredLeads.map((l) => l.id)))
@@ -127,7 +168,7 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
   // Bulk Delete
   const handleBulkDelete = () => {
     const ids = Array.from(selectedIds)
-    if (!confirm(`Permanently delete ${ids.length} selected lead(s)?`)) return
+    if (!confirm(`Permanently delete ${ids.length} selected lead(s) from the global pool (and any assigned campaigns)?`)) return
 
     startTransition(async () => {
       await bulkDeleteLeads(ids)
@@ -147,26 +188,29 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
 
   // Handle delete
   const handleDelete = (lead: Lead) => {
-    if (!confirm(`Delete lead "${lead.email}" permanently?`)) return
+    if (!confirm(`Delete lead "${lead.email}" permanently from the global pool (and any assigned campaigns)?`)) return
 
     startTransition(async () => {
       await deleteLead(lead.id)
     })
   }
 
-  const counts = {
-    all: initialLeads.length,
-    active: initialLeads.filter((l) => l.status === 'active').length,
-    do_not_contact: initialLeads.filter((l) => l.status === 'do_not_contact').length,
-    bounced: initialLeads.filter((l) => l.status === 'bounced').length,
-  }
+  const counts = useMemo(
+    () => ({
+      all: campaignScopedLeads.length,
+      active: campaignScopedLeads.filter((l) => l.status === 'active').length,
+      do_not_contact: campaignScopedLeads.filter((l) => l.status === 'do_not_contact').length,
+      bounced: campaignScopedLeads.filter((l) => l.status === 'bounced').length,
+    }),
+    [campaignScopedLeads]
+  )
 
   return (
     <div className="space-y-4">
       {/* Search & Filter Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-zinc-900/40 border border-zinc-800/80">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 rounded-2xl bg-zinc-900/40 border border-zinc-800/80">
         {/* Status Filter Tabs */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-950 border border-zinc-800 overflow-x-auto">
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-zinc-950 border border-zinc-800 overflow-x-auto shrink-0">
           <button
             onClick={() => setStatusFilter('all')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${statusFilter === 'all'
@@ -205,16 +249,38 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
           </button>
         </div>
 
-        {/* Search input */}
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Search email, name, company..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-          />
+        {/* Campaign Filter & Search */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:justify-end">
+          {/* Campaign filter */}
+          <div className="relative sm:w-56">
+            <Megaphone className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <select
+              aria-label="Filter by campaign"
+              value={campaignFilter}
+              onChange={(e) => setCampaignFilter(e.target.value)}
+              className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer"
+            >
+              <option value="all">All Campaigns ({initialLeads.length})</option>
+              <option value="unassigned">Unassigned ({unassignedCount})</option>
+              {campaignOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Search input */}
+          <div className="relative flex-1 sm:max-w-xs">
+            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search email, name, company..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+            />
+          </div>
         </div>
       </div>
 
@@ -291,6 +357,7 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
                 </th>
                 <th className="px-4 py-3.5">Email Address</th>
                 <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5">Campaigns</th>
                 <th className="px-4 py-3.5">Added Date</th>
                 <th className="px-4 py-3.5 text-right">Actions</th>
               </tr>
@@ -299,6 +366,9 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
               {paginatedLeads.length > 0 ? (
                 paginatedLeads.map((lead) => {
                   const isSelected = selectedIds.has(lead.id)
+                  const leadCampaigns = lead.campaign_ids
+                    .map((cid) => ({ id: cid, name: campaignNameMap.get(cid) }))
+                    .filter((c): c is { id: string; name: string } => Boolean(c.name))
 
                   return (
                     <tr
@@ -359,6 +429,34 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
                               </p>
                             )}
                           </div>
+                        )}
+                      </td>
+
+                      {/* Campaigns */}
+                      <td className="px-4 py-4">
+                        {leadCampaigns.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5 max-w-xs">
+                            {leadCampaigns.slice(0, 2).map((c) => (
+                              <span
+                                key={c.id}
+                                title={c.name}
+                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 max-w-[160px]"
+                              >
+                                <Megaphone className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{c.name}</span>
+                              </span>
+                            ))}
+                            {leadCampaigns.length > 2 && (
+                              <span
+                                title={leadCampaigns.slice(2).map((c) => c.name).join(', ')}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-900 border border-zinc-800 text-zinc-400"
+                              >
+                                +{leadCampaigns.length - 2}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-zinc-500">Unassigned</span>
                         )}
                       </td>
 
@@ -426,7 +524,7 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
                 })
               ) : (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-zinc-400 space-y-1">
+                  <td colSpan={6} className="px-5 py-12 text-center text-zinc-400 space-y-1">
                     <p className="text-xs">No leads match the selected criteria.</p>
                   </td>
                 </tr>
@@ -451,9 +549,6 @@ export function LeadsTable({ initialLeads, campaigns }: LeadsTableProps) {
           isOpen={!!editingLead}
           onClose={() => setEditingLead(null)}
           campaigns={campaigns}
-          onLeadUpdated={(updated) => {
-            setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)))
-          }}
         />
       )}
 
