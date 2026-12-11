@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { buildRawEmail } from '@/lib/google/mime'
 
 // ─── Module-level JWT token cache ───────────────────────────────────────────
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
@@ -541,12 +542,11 @@ async function handleSender(req: NextRequest) {
         try {
           const localMessageId = `<${crypto.randomUUID()}@outreach-smart>`
 
-          const fromHeader = assignedInbox.display_name?.trim()
-            ? `${assignedInbox.display_name.trim()} <${assignedInbox.email_address}>`
-            : assignedInbox.email_address
-
           const rawEmail = buildRawEmail({
-            from: fromHeader,
+            from: {
+              email: assignedInbox.email_address,
+              name: assignedInbox.display_name,
+            },
             to: lead.email,
             subject,
             body,
@@ -820,39 +820,6 @@ function renderTemplate(
   })
 
   return { rendered, missing }
-}
-
-// ─── RFC 2822 email builder ───────────────────────────────────────────────────
-
-function buildRawEmail(opts: {
-  from: string
-  to: string
-  subject: string
-  body: string
-  messageId: string
-  inReplyTo?: string
-  references?: string
-}): string {
-  const headers = [
-    `From: ${opts.from}`,
-    `To: ${opts.to}`,
-    `Subject: ${opts.subject}`,
-    `Message-ID: ${opts.messageId}`,
-    `MIME-Version: 1.0`,
-    `Content-Type: text/plain; charset=utf-8`,
-    `Content-Transfer-Encoding: quoted-printable`,
-  ]
-
-  if (opts.inReplyTo) headers.push(`In-Reply-To: ${opts.inReplyTo}`)
-  if (opts.references) headers.push(`References: ${opts.references}`)
-
-  const raw = [...headers, '', opts.body].join('\r\n')
-
-  return Buffer.from(raw, 'utf-8')
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
 }
 
 // ─── Service Account JWT + token exchange ─────────────────────────────────────

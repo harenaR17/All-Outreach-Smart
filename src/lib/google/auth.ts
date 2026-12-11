@@ -1,3 +1,5 @@
+import { buildRawEmail } from '@/lib/google/mime'
+
 export interface ServiceAccountCredentials {
   emailAddress: string
   clientEmail: string
@@ -250,18 +252,13 @@ export async function sendSelfTestEmail(
     const subject = `[Outreach Smart] Mailbox Connected & Verified`
     const body = `Hello,\n\nYour Google Workspace mailbox (${emailAddress}) is now connected to Outreach Smart.\n\n✅ Domain-Wide Delegation and Gmail Send permissions are active and operational.\n\nTimestamp: ${dateStr}\n`
 
-    const headers = [
-      `From: ${emailAddress}`,
-      `To: ${emailAddress}`,
-      `Subject: ${subject}`,
-      `Message-ID: ${messageId}`,
-      `MIME-Version: 1.0`,
-      `Content-Type: text/plain; charset=utf-8`,
-      `Content-Transfer-Encoding: quoted-printable`,
-    ]
-
-    const rawEmail = [...headers, '', body].join('\r\n')
-    const rawEncoded = base64UrlEncode(rawEmail)
+    const rawEncoded = buildRawEmail({
+      from: emailAddress,
+      to: emailAddress,
+      subject,
+      body,
+      messageId,
+    })
 
     // 3. Send email via Gmail API
     const sendRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
