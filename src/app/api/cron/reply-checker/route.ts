@@ -373,6 +373,9 @@ async function handleReplyChecker(req: NextRequest) {
                   const tgResult = await notifyAllRecipients(targetsToNotify, alertCtx, telegramBotToken, 'conversation')
                   results.telegramNotificationsSent += tgResult.sentCount
                   results.conversationAlertsSent += tgResult.sentCount
+                  if (tgResult.errors.length > 0) {
+                    results.errors.push(...tgResult.errors)
+                  }
 
                   if (tgResult.sentCount > 0) {
                     notifiedIds.add(msg.id)

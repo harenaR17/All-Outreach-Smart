@@ -529,6 +529,9 @@ Deno.serve(async (req: Request) => {
                   const tgResult = await notifyAllRecipients(targetsToNotify, alertCtx, telegramBotToken, 'conversation')
                   results.telegramNotificationsSent += tgResult.sentCount
                   results.conversationAlertsSent += tgResult.sentCount
+                  if (tgResult.errors.length > 0) {
+                    results.errors.push(...tgResult.errors)
+                  }
 
                   if (tgResult.sentCount > 0) {
                     notifiedIds.add(msg.id)
@@ -761,6 +764,9 @@ Deno.serve(async (req: Request) => {
 
             const tgResult = await notifyAllRecipients(targetsToNotify, alertCtx, telegramBotToken)
             results.telegramNotificationsSent += tgResult.sentCount
+            if (tgResult.errors.length > 0) {
+              results.errors.push(...tgResult.errors)
+            }
 
             if (insertedReply?.id && tgResult.sentCount > 0) {
               await supabase.from('replies').update({ notified_at: new Date().toISOString() }).eq('id', insertedReply.id)

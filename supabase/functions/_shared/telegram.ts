@@ -33,7 +33,7 @@ const CATEGORY_BADGES: Record<string, { label: string; icon: string }> = {
   interested: { label: 'INTERESTED', icon: '🎯' },
   not_interested: { label: 'NOT INTERESTED', icon: '🛑' },
   wrong_person: { label: 'WRONG PERSON / REDIRECT', icon: '🔄' },
-  undefined: { label: 'UNDEFINED (NEEDS REVIEW)', icon: '❓' },
+  undefined: { label: 'NEED REVIEW', icon: '❓' },
   out_of_office: { label: 'OUT OF OFFICE', icon: '🏖️' },
 }
 
@@ -50,7 +50,8 @@ export function formatTelegramReplyMessage(ctx: ReplyAlertContext): string {
     ? 'REPLY RECEIVED'
     : ctx.classification.toUpperCase()
 
-  const escapedSnippet = escapeMd(ctx.snippet).slice(0, 1000)
+  const escapedTitle = escapeMd(categoryTitle)
+  const escapedSnippet = escapeMd(ctx.snippet.slice(0, 1000))
   const escapedEmail = escapeMd(ctx.leadEmail)
   const escapedInbox = escapeMd(ctx.inboxEmail)
   const escapedCampaign = escapeMd(ctx.campaignName)
@@ -58,7 +59,7 @@ export function formatTelegramReplyMessage(ctx: ReplyAlertContext): string {
   const escapedTime = escapeMd(new Date(ctx.receivedAt || Date.now()).toUTCString())
 
   const lines = [
-    `${headerIcon} *${categoryTitle}*`,
+    `${headerIcon} *${escapedTitle}*`,
     ``,
     `👤 *Lead:* \`${escapedEmail}\``,
     escapedCompany ? `🏢 *Company:* ${escapedCompany}` : null,
@@ -75,7 +76,7 @@ export function formatTelegramReplyMessage(ctx: ReplyAlertContext): string {
 }
 
 export function formatConversationContinueMessage(ctx: ConversationAlertContext): string {
-  const escapedSnippet = escapeMd(ctx.snippet).slice(0, 1000)
+  const escapedSnippet = escapeMd(ctx.snippet.slice(0, 1000))
   const escapedEmail = escapeMd(ctx.leadEmail)
   const escapedInbox = escapeMd(ctx.inboxEmail)
   const escapedCampaign = escapeMd(ctx.campaignName)
