@@ -3,6 +3,8 @@ import { getCampaigns } from '@/app/actions/campaigns'
 import { getInboxes } from '@/app/actions/inboxes'
 import { getLeadsSummary } from '@/app/actions/leads'
 import { getActivitySummaryStats, getActivityFeed } from '@/app/actions/activity'
+import { getInboxUsageForecast } from '@/app/actions/forecast'
+import { InboxUsageForecastCard } from '@/components/dashboard/InboxUsageForecastCard'
 import { formatDate } from '@/lib/utils'
 import { CATEGORY_BADGES } from '@/lib/constants/replyCategories'
 import {
@@ -26,13 +28,14 @@ import {
 export const dynamic = 'force-dynamic'
 
 export default async function DashboardPage() {
-  const [campaignsRes, inboxesRes, leadsSummaryRes, activityStatsRes, recentActivityRes] =
+  const [campaignsRes, inboxesRes, leadsSummaryRes, activityStatsRes, recentActivityRes, forecastRes] =
     await Promise.all([
       getCampaigns(),
       getInboxes(),
       getLeadsSummary(),
       getActivitySummaryStats(),
       getActivityFeed({ type: 'replies', limit: 5 }),
+      getInboxUsageForecast(),
     ])
 
   const campaigns = campaignsRes.data || []
@@ -189,6 +192,12 @@ export default async function DashboardPage() {
           </div>
         </Link>
       </div>
+
+      {/* Daily Inbox Usage Prediction */}
+      <InboxUsageForecastCard
+        initialForecast={forecastRes.data ?? null}
+        initialError={forecastRes.success ? undefined : forecastRes.error}
+      />
 
       {/* Main Grid: Recent Replies & Active Campaigns */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

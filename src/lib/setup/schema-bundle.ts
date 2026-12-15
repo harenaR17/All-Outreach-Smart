@@ -972,6 +972,68 @@ BEGIN
   FROM inserted_entries;
 END $$;`,
     },
+    // ─────────────────────────────────────────────────────────────────────────
+    // Step 28: Inbox Usage Forecast Table, RLS & Nightly Cron (00023)
+    // ─────────────────────────────────────────────────────────────────────────
+    {
+      label: 'Create inbox_usage_forecasts table and RLS policy',
+      sql: `
+CREATE TABLE IF NOT EXISTS public.inbox_usage_forecasts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  forecast_date date NOT NULL,
+  calculated_at timestamptz NOT NULL DEFAULT now(),
+  trigger_source text NOT NULL DEFAULT 'cron'
+    CHECK (trigger_source IN ('cron', 'manual', 'auto')),
+  total_daily_capacity integer NOT NULL DEFAULT 0,
+  sent_today integer NOT NULL DEFAULT 0,
+  due_follow_ups_today integer NOT NULL DEFAULT 0,
+  follow_ups_overflow integer NOT NULL DEFAULT 0,
+  queued_pending_today integer NOT NULL DEFAULT 0,
+  queued_pending_overflow integer NOT NULL DEFAULT 0,
+  remaining_new_lead_capacity integer NOT NULL DEFAULT 0,
+  pacing_capped_capacity integer NOT NULL DEFAULT 0,
+  verdict text NOT NULL DEFAULT 'can_import'
+    CHECK (verdict IN ('can_import', 'tight', 'saturated', 'no_active_window')),
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  CONSTRAINT inbox_usage_forecasts_user_date_key UNIQUE (user_id, forecast_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_usage_forecasts_user_date
+  ON public.inbox_usage_forecasts (user_id, forecast_date DESC);
+
+ALTER TABLE public.inbox_usage_forecasts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "inbox_usage_forecasts_user_isolation" ON public.inbox_usage_forecasts;
+CREATE POLICY "inbox_usage_forecasts_user_isolation" ON public.inbox_usage_forecasts
+  FOR ALL TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);`,
+    },
+    {
+      label: 'Schedule inbox-usage-forecast cron job (00:01 UTC)',
+      sql: `
+SELECT cron.unschedule('inbox-usage-forecast')
+  FROM cron.job
+  WHERE jobname = 'inbox-usage-forecast';
+
+SELECT cron.schedule(
+  'inbox-usage-forecast',
+  '1 0 * * *',
+  $$
+  SELECT net.http_post(
+    url     := (SELECT value FROM cron_config.settings WHERE key = 'supabase_url') || '/functions/v1/inbox-forecast',
+    headers := jsonb_build_object(
+      'Content-Type',  'application/json',
+      'Authorization', 'Bearer ' || (SELECT value FROM cron_config.settings WHERE key = 'anon_key'),
+      'x-cron-secret', (SELECT value FROM cron_config.settings WHERE key = 'cron_secret')
+    ),
+    body                 := '{}'::jsonb,
+    timeout_milliseconds := 60000
+  );
+  $$
+);`,
+    },
   ]
 }
 
@@ -1000,4 +1062,5 @@ export const CORE_TABLES = [
   'crm_status_activity_log',
   'crm_reminders',
   'crm_settings',
+  'inbox_usage_forecasts',
 ] as const

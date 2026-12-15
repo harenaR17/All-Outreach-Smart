@@ -902,6 +902,60 @@ export type Database = {
         }
         Relationships: []
       }
+      inbox_usage_forecasts: {
+        Row: {
+          id: string
+          user_id: string
+          forecast_date: string
+          calculated_at: string
+          trigger_source: "cron" | "manual" | "auto"
+          total_daily_capacity: number
+          sent_today: number
+          due_follow_ups_today: number
+          follow_ups_overflow: number
+          queued_pending_today: number
+          queued_pending_overflow: number
+          remaining_new_lead_capacity: number
+          pacing_capped_capacity: number
+          verdict: "can_import" | "tight" | "saturated" | "no_active_window"
+          details: Json
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          forecast_date: string
+          calculated_at?: string
+          trigger_source?: "cron" | "manual" | "auto"
+          total_daily_capacity?: number
+          sent_today?: number
+          due_follow_ups_today?: number
+          follow_ups_overflow?: number
+          queued_pending_today?: number
+          queued_pending_overflow?: number
+          remaining_new_lead_capacity?: number
+          pacing_capped_capacity?: number
+          verdict?: "can_import" | "tight" | "saturated" | "no_active_window"
+          details?: Json
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          forecast_date?: string
+          calculated_at?: string
+          trigger_source?: "cron" | "manual" | "auto"
+          total_daily_capacity?: number
+          sent_today?: number
+          due_follow_ups_today?: number
+          follow_ups_overflow?: number
+          queued_pending_today?: number
+          queued_pending_overflow?: number
+          remaining_new_lead_capacity?: number
+          pacing_capped_capacity?: number
+          verdict?: "can_import" | "tight" | "saturated" | "no_active_window"
+          details?: Json
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -947,3 +1001,77 @@ export type ApiKeyInsert = Database["public"]["Tables"]["api_keys"]["Insert"]
 
 export type ThreadMessage = Database["public"]["Tables"]["thread_messages"]["Row"]
 export type ThreadMessageInsert = Database["public"]["Tables"]["thread_messages"]["Insert"]
+
+export type ForecastVerdict = "can_import" | "tight" | "saturated" | "no_active_window"
+export type ForecastTriggerSource = "cron" | "manual" | "auto"
+
+export interface InboxForecastDetail {
+  inboxId: string
+  emailAddress: string
+  dailyLimit: number
+  sentToday: number
+  dueFollowUps: number
+  followUpsScheduledToday: number
+  followUpsOverflow: number
+  queuedPendingAllocated: number
+  remainingForNewLeads: number
+  pacingCappedNewLeads: number
+  canSendNewLeads: boolean
+  canSendFollowUps: boolean
+  assignedToRunnableCampaign: boolean
+  assignedToNewLeadCampaign: boolean
+  remainingWindowMinutes: number
+  statusReason:
+    | "ready"
+    | "tight"
+    | "saturated_by_sent"
+    | "saturated_by_follow_ups"
+    | "saturated_by_queued"
+    | "follow_ups_only"
+    | "unassigned_to_runnable_campaign"
+    | "window_closed"
+}
+
+export interface CampaignForecastSummary {
+  campaignId: string
+  campaignName: string
+  timezone: string
+  sendPriority: "new_leads" | "follow_ups"
+  isRunnableToday: boolean
+  reasonIfNotRunnable?: "no_steps" | "outside_working_days" | "window_ended_today"
+  remainingWindowMinutes: number
+  dueFollowUps: number
+  queuedPending: number
+  deferredByCompanyCap: number
+  queuedPendingOverflow: number
+}
+
+export interface InboxForecastDetailsJson {
+  inboxes: InboxForecastDetail[]
+  campaigns: CampaignForecastSummary[]
+  activeCampaignCount: number
+  runnableCampaignCount: number
+  inactiveWindowCampaignCount: number
+  activeInboxCount: number
+  unassignedNewLeadCapacity: number
+  deferredByCompanyCap: number
+  hasNewLeadPriorityWarning: boolean
+}
+
+export interface InboxUsageForecastData {
+  id?: string
+  user_id: string
+  forecast_date: string
+  calculated_at: string
+  trigger_source: ForecastTriggerSource
+  total_daily_capacity: number
+  sent_today: number
+  due_follow_ups_today: number
+  follow_ups_overflow: number
+  queued_pending_today: number
+  queued_pending_overflow: number
+  remaining_new_lead_capacity: number
+  pacing_capped_capacity: number
+  verdict: ForecastVerdict
+  details: InboxForecastDetailsJson
+}
